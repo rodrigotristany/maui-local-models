@@ -226,13 +226,13 @@ APP_ID=com.companyname.mauitechinterview        # your <ApplicationId>
 
 $ADB shell getprop ro.product.model              # phone model
 $ADB shell getprop ro.soc.model                  # chip (may be empty on some phones)
-$ADB shell cat /proc/meminfo | head -2           # total / free RAM
+$ADB shell cat /proc/meminfo | head -3           # total / free RAM
 $ADB shell dumpsys meminfo $APP_ID | grep TOTAL  # real memory of the app (PSS), more reliable than WorkingSet
 $ADB shell dumpsys battery | grep -E "level|temperature"   # temperature is in tenths of °C (e.g. 312 = 31.2 °C)
 ```
 
 ### E0: Baseline (must, 10 min)
-Device: model ______ · chip ______ · RAM ______
+Device: model moto g200 5G · chip SM8350 · RAM ______
 
 | Run | Load (ms) | TTFT (ms) | tok/s | Memory (MB) | PSS TOTAL (MB) |
 |---|---|---|---|---|---|
