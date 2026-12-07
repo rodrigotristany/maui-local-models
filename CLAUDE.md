@@ -18,9 +18,9 @@ dotnet build MauiTechInterview/MauiTechInterview.csproj -f net10.0-android -t:Ru
 unzip -l MauiTechInterview/bin/Debug/net10.0-android/*-Signed.apk | grep lib/arm64-v8a   # verify .so files are packaged
 ```
 
-There are no tests or linters in the repo.
+There are no unit tests or linters in the repo. The "tests" are on-device benchmarks run by `scripts/bench.sh` (see below).
 
-Push a model to the device (app must be installed first; `run-as` only works on debuggable builds):
+Push a model to the device by hand (app must be installed first; `run-as` only works on debuggable builds — `bench.sh` does this automatically):
 
 ```bash
 adb push qwen2.5-0.5b-instruct-q4_k_m.gguf /data/local/tmp/
@@ -28,6 +28,24 @@ adb shell run-as com.companyname.mauitechinterview cp /data/local/tmp/qwen2.5-0.
 ```
 
 The default model path in `BenchViewModel` is `FileSystem.AppDataDirectory/qwen2.5-0.5b-instruct-q4_k_m.gguf`.
+
+## Automated benchmarks (`scripts/bench.sh`)
+
+```bash
+scripts/bench.sh --platform android                      # all experiments: e0,e1,e2,e3,e5
+scripts/bench.sh --platform android --experiments e0     # one experiment (quick check)
+scripts/bench.sh --platform android --skip-build         # reuse the installed app
+scripts/bench.sh --report-only reports/<run-dir>         # regenerate report.md, no device needed
+```
+
+The script builds and installs a **Debug** build (`run-as` needs a debuggable app). It copies the models from `../models` (override with `--models-dir`) only if they're missing or a different size on the phone. Then it runs each experiment in a fresh app launch and writes `reports/<date>-android/report.md`, alongside the raw `results-*.jsonl`, `battery.jsonl` and `logcat-*.txt` files. The experiments are those in `INTERVIEW_PREP.md` section 8: E0 baseline, E1 threads, E2 prompt length, E3 0.5B vs 1.5B, and E5 thermal. Prompts are in `scripts/prompts/{short,medium,long}.txt`. `--platform ios` exits with code 2 because iOS has no llama.cpp build yet. The script targets macOS's bash 3.2, so it avoids associative arrays and `mapfile`.
+
+**Script ↔ app contract.** These files live in `FileSystem.AppDataDirectory`, which is `files/` on Android. See `BenchRunner.cs`.
+- `bench_config.json`: `{runs: [BenchRun…]}`, pushed by the script. On startup, `MainPage.OnAppearing` → `BenchViewModel.AutoRunIfConfiguredAsync` reads the file and **deletes it right away**, so later launches don't re-run it.
+- `bench_results.jsonl`: one camelCase `BenchResult` per run, appended after every run so a crash still leaves partial results.
+- `bench_done`: written last; it contains `ok N/M` or an error.
+
+Without a config the app behaves as a normal manual benchmark. The manual button and auto-run share `BenchRunner.Run`. JSON goes through the `BenchJson` source-generated context, so new result fields must be properties on `BenchResult`. The report's jq program in `bench.sh` reads those fields by their camelCase names. PSS (`Android.OS.Debug.Pss`) and battery temperature are Android-only (`#if ANDROID`), and `null` on other platforms.
 
 ## Architecture
 
