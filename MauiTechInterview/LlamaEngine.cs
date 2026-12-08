@@ -7,6 +7,9 @@ public sealed class LlamaEngine : IDisposable
     static bool _backendReady;
     IntPtr _model, _ctx, _vocab, _batch;
 
+    /// <summary>Prompt length in tokens of the last Generate call (prefill size, drives TTFT).</summary>
+    public int LastPromptTokens { get; private set; }
+
     public void Load(string modelPath, uint nCtx = 2048, int nThreads = 4)
     {
         if (!File.Exists(modelPath)) throw new FileNotFoundException("Model not found", modelPath);
@@ -31,6 +34,7 @@ public sealed class LlamaEngine : IDisposable
         try
         {
             int[] tokens = Tokenize(prompt);
+            LastPromptTokens = tokens.Length;
             Decode(tokens, startPos: 0);            // prefill: this is what TTFT measures
             int pos = tokens.Length;
 

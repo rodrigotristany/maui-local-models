@@ -1,5 +1,3 @@
-using System.Diagnostics;
-using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -16,46 +14,45 @@ public partial class BenchViewModel : ObservableObject
     [RelayCommand]
     async Task RunAsync()
     {
+        if (IsBusy) return;
         IsBusy = true; Output = ""; Metrics = "Loading model…";
         try
         {
-            var m = await Task.Run(() =>                       // native work OFF the UI thread
-            {
-                var proc = Process.GetCurrentProcess();
-                long memBefore = proc.WorkingSet64;
-
-                var loadSw = Stopwatch.StartNew();
-                using var engine = new LlamaEngine();
-                engine.Load(ModelPath, nCtx: 2048, nThreads: 4);
-                loadSw.Stop();
-
-                var chat = $"<|im_start|>user\n{Prompt}<|im_end|>\n<|im_start|>assistant\n";
-                var sw = Stopwatch.StartNew();
-                double ttftMs = 0; int pieces = 0;
-                var sb = new StringBuilder();
-
-                foreach (var piece in engine.Generate(chat, maxTokens: 128))
-                {
-                    if (pieces == 0) ttftMs = sw.Elapsed.TotalMilliseconds;
-                    pieces++;
-                    sb.Append(piece);
-                    var text = sb.ToString();
-                    MainThread.BeginInvokeOnMainThread(() => Output = text);
-                }
-                sw.Stop();
-                proc.Refresh();
-
-                var genSec = (sw.Elapsed.TotalMilliseconds - ttftMs) / 1000.0;
-                return $"Load:   {loadSw.ElapsedMilliseconds} ms\n" +
-                       $"TTFT:   {ttftMs:F0} ms\n" +
-                       $"Speed:  {(pieces - 1) / genSec:F1} tok/s ({pieces} tokens)\n" +
-                       $"Memory: +{(proc.WorkingSet64 - memBefore) / 1_048_576} MB";
-            });
-            Metrics = m;
+            var run = new BenchRun("manual", "manual", ModelPath, Threads: 4,
+                PromptLabel: "custom", Prompt, MaxTokens: 128, Repeat: 1);
+            // native work OFF the UI thread; each text update is marshalled back to it
+            var r = await Task.Run(() => BenchRunner.Run(run, SetOutputOnMainThread));
+            Metrics = r.Error is not null
+                ? "Error: " + r.Error
+                : $"Load:   {r.LoadMs} ms\n" +
+                  $"TTFT:   {r.TtftMs:F0} ms ({r.PromptTokens} prompt tokens)\n" +
+                  $"Speed:  {r.TokPerSec:F1} tok/s ({r.Tokens} tokens)\n" +
+                  $"Memory: +{r.WorkingSetDeltaMb} MB working set" + (r.PssMb is { } pss ? $", PSS {pss} MB" : "");
         }
-        catch (Exception ex) { Metrics = "Error: " + ex.Message; }
         finally { IsBusy = false; }
     }
+
+    /// <summary>Called once at startup. Runs scripts/bench.sh's config if one was pushed.</summary>
+    public async Task AutoRunIfConfiguredAsync()
+    {
+        if (IsBusy || !BenchRunner.HasPendingConfig) return;
+        IsBusy = true;
+        DeviceDisplay.Current.KeepScreenOn = true;      // long experiments (E5) must not be interrupted by sleep
+        try
+        {
+            var summary = await BenchRunner.AutoRunAsync(
+                progress: p => MainThread.BeginInvokeOnMainThread(() => { Metrics = p; Output = ""; }),
+                onText: SetOutputOnMainThread);
+            Metrics = "Auto-run finished: " + summary;
+        }
+        finally
+        {
+            DeviceDisplay.Current.KeepScreenOn = false;
+            IsBusy = false;
+        }
+    }
+
+    void SetOutputOnMainThread(string text) => MainThread.BeginInvokeOnMainThread(() => Output = text);
 
     public BenchViewModel()
     {
